@@ -10,6 +10,7 @@ import { listTeamSpaces } from "@/domains/teamspace/api";
 import { listEvents, updateEvent } from "@/domains/event/api";
 import type { EventResponse } from "@/domains/event/api";
 import { CreateEventModal } from "@/domains/event/components/CreateEventModal";
+import { TimelineBlockView } from "./TimelineBlockView";
 import { Logo } from "@/components/Logo";
 
 /* ─────────────────────────── 상수 ─────────────────────────── */
@@ -43,11 +44,17 @@ function formatKoDate(dateStr: string) {
 
 function rawToCalendarEvent(e: EventResponse): CalendarEvent {
   const dateOnly = e.startDate.includes("T") ? e.startDate.split("T")[0] : e.startDate;
+  // HH:MM:SS 형식으로 올 수 있어 앞 5자(HH:MM)만 사용
+  const startTime = e.startTime ? e.startTime.slice(0, 5) : undefined;
+  const endTime   = e.endTime ? e.endTime.slice(0, 5) : undefined;
   return {
     id: String(e.id),
     title: e.title,
     date: dateOnly,
-    time: undefined,
+    time: startTime,
+    startTime,
+    endTime,
+    placeName: e.place?.name ?? null,
     price: e.price ?? undefined,
     color: e.color,
     status: e.status as "confirmed" | "pending",
@@ -106,6 +113,7 @@ export function CalendarScreen() {
     toDateStr(today.getFullYear(), today.getMonth(), today.getDate()),
   );
   const [viewMode, setViewMode] = useState<"month" | "week">("month");
+  const [dayViewMode, setDayViewMode] = useState<"timeline" | "list">("timeline");
 
   /* ── 월 변경 시 이벤트 로드 ── */
   useEffect(() => {
@@ -551,16 +559,39 @@ export function CalendarScreen() {
           style={{ background: "#FFFFFF", borderLeft: "1px solid #EAEDF3" }}
         >
           {/* 날짜 타이틀 */}
-          <div className="mb-4">
-            <div className="text-[16px] font-bold text-slate-900">
-              {formatKoDate(selectedDate)}
+          <div className="mb-3 flex items-start justify-between">
+            <div>
+              <div className="text-[16px] font-bold text-slate-900">
+                {formatKoDate(selectedDate)}
+              </div>
+              <div className="mt-0.5 text-[12px] text-slate-400">
+                {username}님의 일정
+              </div>
             </div>
-            <div className="mt-0.5 text-[12px] text-slate-400">
-              {username}님의 일정
-            </div>
+            {selectedEvents.length > 0 && (
+              <div
+                className="flex items-center gap-0.5 rounded-xl p-0.5"
+                style={{ background: "#F8FAFC", border: "1px solid #E2E6F0" }}
+              >
+                {(["timeline", "list"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => setDayViewMode(mode)}
+                    className="cursor-pointer rounded-lg border-none px-2 py-1 text-[11px] font-semibold transition-colors"
+                    style={
+                      dayViewMode === mode
+                        ? { background: "#4A6CF7", color: "#FFFFFF" }
+                        : { background: "transparent", color: "#6B7280" }
+                    }
+                  >
+                    {mode === "timeline" ? "타임라인" : "리스트"}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* 일정 카드 리스트 */}
+          {/* 일정 카드 리스트 / 타임라인 블록 */}
           <div className="flex flex-1 flex-col gap-3">
             {selectedEvents.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -570,6 +601,8 @@ export function CalendarScreen() {
                   아래 버튼으로 일정을 추가해보세요
                 </div>
               </div>
+            ) : dayViewMode === "timeline" ? (
+              <TimelineBlockView events={selectedEvents} onToggleStatus={handleToggleStatus} />
             ) : (
               selectedEvents.map((evt) => (
                 <div
