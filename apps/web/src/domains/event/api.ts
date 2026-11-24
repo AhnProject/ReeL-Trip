@@ -1,4 +1,12 @@
 import { apiRequest } from "@/lib/api-client";
+import type { PlaceHours } from "@/domains/place/api";
+
+export interface EventPlaceSummary {
+  id: number;
+  name: string;
+  hours: string | null;
+  hoursStructured: PlaceHours[] | null;
+}
 
 export interface EventResponse {
   id: number;
@@ -7,6 +15,10 @@ export interface EventResponse {
   description: string | null;
   startDate: string;
   endDate: string;
+  placeId: number | null;
+  startTime: string | null;
+  endTime: string | null;
+  place: EventPlaceSummary | null;
   location: string | null;
   price: string | null;
   color: string;
@@ -22,6 +34,9 @@ export interface CreateEventPayload {
   description?: string;
   startDate: string;
   endDate: string;
+  placeId?: number;
+  startTime?: string;
+  endTime?: string;
   location?: string;
   price?: string;
   color?: string;
