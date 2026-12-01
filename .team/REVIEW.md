@@ -774,3 +774,88 @@ A1~A5 전부 **APPROVED**. 가장 꼼꼼히 본 지점은 (1)(2) Nominatim 정�
 ## 종합
 
 C1/C2 **APPROVED**. 가장 신경 써서 확인한 지점은 (2)의 "placeId가 null인 기존 이벤트도 정상 동작하는지"였는데, `resolvePlace`의 조기 null 반환과 `location` 필드의 완전한 독립성을 코드로 확인했습니다. 한 가지 비차단 참고사항을 남겼습니다 — `update()`가 새 필드들도 기존 필드와 동일하게 무조건 덮어쓰는 방식이라, 아직 시작하지 않은 C3/C4(프런트 수정 폼)에서 기존 값을 프리필하지 않으면 데이터가 날아갈 수 있다는 점을 다음 작업자가 유의해야 합니다(이번 커밋 자체의 결함 아님). CHANGES REQUESTED 없음 — C3~C5/D는 미착수 상태로 TASKS.md와 일치하므로 추가로 볼 것 없음.
+
+# 순차 C — Event-Place 연관관계 + 시간 [C3][C4][C5] (80f7a0e, 6ef7faf, ff90070) (2026-11-24)
+
+검토 범위: TASKS.md "순차 C" 설명 기준 C3(웹 프런트)/C4(모바일 프런트)/C5(운영시간 비활성화 로직) 3개 커밋. `git show --stat`으로 세 커밋 전체 변경 파일을 확인 — `api-spring` 디렉터리는 0건으로 전부 웹/모바일 프런트 + `.team/TASKS.md`뿐임을 확인(백엔드는 C1/C2에서 이미 APPROVED된 그대로 변경 없음).
+
+## (1) 완료토글(updateEvent/useToggleEvent) 데이터 유실 버그 — 실제 버그였는지 + 수정 정확성 — APPROVED
+
+- **버그가 실제였는지**: `EventServiceImpl.java:103-110`을 직접 확인 — `update()`는 `placeId`/`startTime`/`endTime`을 `title`/`description` 등과 동일하게 `request.getXxx()`를 조건 없이 그대로 `event.setXxx()`하는 방식(null-skip 아님). `80f7a0e`의 diff에서 수정 **전** `CalendarScreen.tsx`/`DashboardHomeScreen.tsx`의 `updateEvent()` 호출 payload와 모바일 `useEvents.ts`의 `useToggleEvent` payload는 `title`/`startDate`/`endDate`/`location`/`price`/`color`만 포함하고 `placeId`/`startTime`/`endTime`은 아예 빠져 있었음(diff의 `+` 3줄이 정확히 이 세 필드를 새로 추가하는 것으로, 그 전엔 없었다는 뜻). 즉 토글 시 이 payload가 `UpdateEventRequest`로 역직렬화되면 세 필드는 전부 `null`이 되고, `update()`가 이를 그대로 덮어써 기존 값이 지워짐 — **C1/C2 리뷰에서 남긴 비차단 참고사항이 실제로 발현된 진짜 버그였음을 코드로 확인**.
+- **수정이 정확히 프리필하는지**: 세 곳(`CalendarScreen.tsx:139-141`, `DashboardHomeScreen.tsx:84-86`, `useEvents.ts` 토글 payload) 전부 `raw.placeId ?? undefined` / `raw.startTime ?? undefined` / `raw.endTime ?? undefined`(모바일은 `event.xxx`) 패턴으로 기존 이벤트 객체(`raw`/`event`, 즉 토글 대상 이벤트 자체)에서 값을 읽어와 payload에 포함시킴 — `title`/`location` 등 기존에 이미 프리필되고 있던 필드와 완전히 동일한 패턴으로 추가되어 토글 시 다른 필드 값이 보존됨을 확인.
+- **빠진 호출부가 없는지**: `grep`으로 `updateEvent(` 호출부가 웹에 정확히 2곳(`CalendarScreen.tsx`, `DashboardHomeScreen.tsx`, 둘 다 수정됨), `useToggleEvent` 정의는 모바일에 1곳(`useEvents.ts`, 수정됨)뿐이고 이를 소비하는 `useCalendarData.ts`/`useHomeData.ts`는 훅만 호출할 뿐 별도로 payload를 구성하지 않아 단일 수정으로 전부 커버됨을 확인 — 누락된 호출부 없음.
+
+## (2) 장소 선택 UI + 클라이언트 시간 검증 — APPROVED
+
+- **Place 목록 조회**: 웹/모바일 둘 다 `listPlaces(spaceId, token)` → 기존 `GET /api/places?spaceId=` 엔드포인트(변경 없음) 사용. `PlaceServiceImpl.findBySpace()`가 `checkSpaceMember()`로 멤버십을 검증한 뒤 `findBySpaceId()`로 해당 스페이스 소속 장소만 반환함을 확인 — 다른 스페이스 장소가 섞여 보일 위험 없음. 응답의 `hoursStructured`까지 `PlaceResponse`에 포함되어 C5 로직이 바로 쓸 수 있음.
+- **UI**: 웹은 `<select>` 드롭다운(+ "직접 입력(기타 장소)" 옵션), 모바일은 가로 스크롤 칩(+ "직접입력" 칩) — 네이티브 `<select>`/time-picker 부재를 이유로 든 UI 차이는 타당하고, 신규 의존성 추가 없이 기존 `FormInput`/스타일 토큰만 재사용함을 diff로 확인. 장소 선택 시 `placeId` 세팅 + `location`을 장소명으로 자동 채움(표시용) 동일하게 동작.
+- **클라이언트 시간 검증**: 웹/모바일 둘 다 제출 직전 `if (startTime && endTime && endTime <= startTime)`로 에러 처리. 백엔드 `validateTimeRange()`는 `startTime != null && endTime != null && !endTime.isAfter(startTime)`(동일 시각도 거부) — 조건이 논리적으로 동일(`<=` ↔ `!isAfter`)함을 확인, 프런트가 서버와 같은 기준으로 먼저 걸러줌. 단, `HH:MM` 문자열의 사전식 비교가 24시간제 동일 자릿수 포맷에서 시간 순서와 일치하므로 올바르게 동작(웹은 `type="time"` 입력이 항상 이 포맷을 보장, 모바일은 자유 텍스트라 포맷을 강제하진 않지만 이는 B4 `PlaceCorrectSection`에서 이미 쓰인 기존 패턴과 동일한 수준이라 이번 범위에서 새로 생긴 약점은 아님).
+
+## (3) [C5] 운영시간 비활성화 로직 — APPROVED
+
+- `getHoursForDate(hoursStructured, dateStr)`: `!hoursStructured || length===0 || !dateStr`이면 즉시 `null`(no-op) — `hoursStructured` 없는 장소에서 전체 허용으로 정확히 동작. 날짜 파싱 후 `Number.isNaN(date.getTime())`로 잘못된 날짜 문자열도 `null`로 가드. 요일 매칭(`DAY_BY_INDEX[date.getDay()]`로 MON~SUN 계산 후 `hoursStructured.find(h => h.day === day)`)이 있으면 `{open, close}` 반환, 없으면(그 요일 데이터 없음) `null` — "확실한 휴무"와 "데이터 없음"을 구분하지 않고 전부 제한 없음으로 처리한다는 워커의 판단은 TASKS.md가 요구한 "`hoursStructured` 없는 장소는 no-op"이라는 범위를 넘지 않으면서 합리적인 단순화로 판단.
+- **웹/모바일 공유 로직 동일성**: `git diff`로 두 파일(`apps/web/src/domains/event/hours.ts`, `apps/mobile/src/domains/event/hours.ts`)을 대조한 결과 완전히 바이트 단위로 동일한 함수 구현임을 확인 — "공유 로직"이라는 주장이 정확함(실제 공유 모듈은 아니고 양쪽에 동일 코드가 중복되는 방식이지만, 기존 `PlaceHours`/`EventPlaceSummary` 타입도 앱마다 중복되는 이 프로젝트의 기존 컨벤션과 일치하므로 지적 사항 아님).
+- 테스트(`hours.test.ts`, 웹/모바일 각 6건 신규: null/빈 배열/매칭 요일/매칭 안 되는 요일/잘못된 날짜/빈 날짜)를 직접 재실행 — 전부 통과.
+
+## (4) 전체 범위 이탈 여부 — 이탈 아님, APPROVED
+
+- `git show --stat`으로 세 커밋 전체를 확인한 결과 변경 파일은 `.team/TASKS.md` + 웹/모바일의 `event`/`place`/`calendar`/`dashboard` 도메인 파일뿐 — 백엔드(`api-spring`)는 전혀 건드리지 않음. 토글 버그 수정은 새 파일이나 새 기능을 추가한 게 아니라 **이미 존재하던 호출부의 payload에 세 줄을 추가**하는 최소 변경이고, 그 세 줄이 고치는 문제(C1/C2 리뷰에서 명시적으로 남긴 비차단 참고사항)가 이번 C3 작업(수정 폼에 placeId/startTime/endTime을 프리필해야 하는 작업) 범위 안에서 자연스럽게 발견된 것 — TASKS.md의 C3/C4 항목 자체에 "리뷰 지적사항 반영"/"참고" 문구로 이 수정 내용이 그대로 기록되어 있어 사용자 승인 범위와 실제 작업이 일치함. 모바일 쪽을 C4 착수 전에 선제 수정한 것도 "동일한 위험을 가진 단일 함수(`useToggleEvent`)를 발견 즉시 고친 것"이라 범위 이탈이 아니라 합리적 판단.
+
+## 테스트/빌드 직접 재실행 결과
+
+- `npx vitest run`(web): **16개 전부 통과**(claim과 정확히 일치, `hours.test.ts` 6건 포함).
+- `npx jest`(mobile): **10개 전부 통과**(claim과 정확히 일치, `hours.test.ts` 6건 포함).
+- `npx tsc --noEmit`(web): 클린.
+- `npx tsc --noEmit`(mobile): 기존 사전 존재 오류 **정확히 2건**(`FAB.tsx` shadowColor 중복, `SignupScreen.tsx` 인자 개수) — 이번 커밋과 무관한 기존 오류임을 확인, claim과 일치.
+- `npm run build`(web): 클린, 15개 페이지 전부 정적 생성 성공.
+
+## 종합
+
+[C3][C4][C5] **APPROVED**. 가장 중점적으로 확인한 부분은 (1)의 "토글 버그가 진짜였는지"였는데, `EventServiceImpl.update()`의 무조건 덮어쓰기 코드와 수정 전/후 diff의 payload 필드 목록을 직접 대조해 실제 데이터 유실 버그였고 수정이 정확히 프리필 패턴으로 해결했음을 확인했습니다. 장소 선택 UI는 기존 멤버십 검증 엔드포인트를 그대로 재사용하고, 시간 검증은 프런트/백엔드 조건이 논리적으로 동일합니다. C5 운영시간 로직은 no-op/제한 조건이 명확하고 웹/모바일이 완전히 동일한 구현입니다. 범위도 TASKS.md에 기록된 대로이며 백엔드 변경 없음. CHANGES REQUESTED 없음.
+
+# 순차 D — 블록형(정적) 캘린더 뷰 [D1][D2] (d6ef1f8, de6b252) (2026-11-24)
+
+검토 범위: TASKS.md "순차 D" 설명 기준 D1(웹)/D2(모바일). `git show --stat`으로 두 커밋 전체 변경 파일 확인 — 웹은 `CalendarScreen.tsx`/신규 `TimelineBlockView.tsx`/신규 `timeline.ts`/`timeline.test.ts`/`types.ts`, 모바일은 `CalendarScreen.tsx`/신규 `TimelineBlockView.tsx`/신규 `timeline.ts`/`timeline.test.ts`뿐. `package.json` 변경 없음(양쪽 다) — 신규 라이브러리 추가 없음을 커밋 diff로 직접 확인.
+
+## (1) 기존 월간 그리드+리스트형 뷰 유지 — APPROVED
+
+- 웹: `CalendarScreen.tsx` diff에서 월간/주간 그리드 렌더링 코드는 전혀 손대지 않았고, 우측 "선택한 날짜 일정" 패널에 `dayViewMode`("timeline"|"list") state와 토글 버튼만 추가됨. 기존 리스트형 분기(`selectedEvents.map(...)`)는 `else` 분기로 그대로 보존되어 토글로 언제든 되돌아갈 수 있음.
+- 모바일: `CalendarGrid.tsx`는 diff에 전혀 등장하지 않음(실제로 전혀 변경 안 됨, `git show --stat`으로 확인) — TASKS.md 문구가 "CalendarGrid.tsx에 추가"라고 되어 있지만 실제로는 D1과 동일하게 `CalendarScreen.tsx`의 "선택 날짜 이벤트" 패널에 추가한 것으로, 월간 그리드 자체는 그대로 둔 채 하단 일정 패널만 토글 가능하게 한 것이라 TASKS.md의 "기존 월간 그리드+리스트형 유지" 요건과 실질적으로 부합(문구의 파일명 언급이 다소 부정확했을 뿐 범위 이탈 아님). 기존 `CalendarEventCard` 리스트형도 `else` 분기로 그대로 보존.
+- 둘 다 기본값이 "timeline"이지만 "list"로 전환 가능해 기존 UX가 제거되지 않고 선택 가능한 옵션으로 남아있음을 확인.
+
+## (2) startTime/endTime/placeId 기반 정적 렌더링 — APPROVED
+
+- `assignLanes()`(웹/모바일 공통 로직): `startTime`이 있는 이벤트만 필터링 후 분 단위로 변환, `endTime` 없으면 `addMinutesClamped(startTime, 60)`으로 1시간 기본값 적용. 겹치는 이벤트는 그리디 레인(열) 배치로 서로 다른 레인에 배치되어 시각적으로 겹치지 않음 — `timeline.test.ts`의 "겹치면 다른 레인/안 겹치면 같은 레인" 테스트로 직접 확인.
+- `TimelineBlockView`(웹/모바일): `top = (startMinutes/60) * HOUR_HEIGHT`, `height = ((endMinutes-startMinutes)/60) * HOUR_HEIGHT`로 위치·길이를 계산 — `startTime`/`endTime`을 실제로 위치/길이 계산에 사용함을 코드로 확인. `placeId`는 직접 쓰이지 않지만 백엔드가 C2에서 이미 제공하는 `place.name`(웹은 `placeName`으로 매핑)을 블록 안 보조 텍스트로 표시 — TASKS.md가 "placeId로 위치·길이 렌더링"이라 쓴 것은 다소 과한 요구였고(위치/길이는 시간값으로만 결정되는 게 자연스러움), 장소 연관 정보 자체는 블록에 표시되고 있어 "장소 연관관계를 활용"한다는 취지는 충족.
+- **웹의 부수 수정(`time` 필드)**: `rawToCalendarEvent()`가 지금까지 항상 `undefined`였던 `time` 필드를 `startTime`으로 채우도록 수정됨 — diff 확인 결과 이 필드는 기존 리스트 뷰 카드에서 "🕐 시간" 표시에 쓰이던 죽은 필드였고, 이번 수정으로 리스트 뷰에서도 비로소 시간이 표시되게 됨. 이는 D1이 "정적 타임라인 블록 렌더링을 위해 `startTime`을 실제 값으로 채워야 한다"는 요구를 충족시키는 과정에서 자연스럽게 발생한 수정이며 별도의 새 기능 추가가 아니므로 범위 이탈로 보지 않음.
+
+## (3) 드래그앤드롭/재배치 인터랙션 없음 — APPROVED
+
+- `TimelineBlockView`(웹/모바일) 전체를 읽은 결과 블록 요소에 `draggable`, `onDrag*`, `PanResponder`, `react-native-gesture-handler` 등 드래그 관련 API/이벤트가 전혀 없음. 블록 클릭/탭 핸들러는 각각 `onToggleStatus(event.id)`(웹) / `onToggle(event)`(모바일) 하나뿐이고, 둘 다 이미 존재하던 "확정/대기 상태 토글" 핸들러(`handleToggleStatus`/`handleToggle` → `useToggleEvent`)를 그대로 재사용 — 블록 위치나 시간을 변경하는 로직은 전혀 없음. `assignLanes()`도 순수 함수로 입력을 그대로 계산만 하고 상태를 변경하지 않음.
+
+## (4) 신규 라이브러리 미사용 — APPROVED
+
+- 두 커밋 모두 `package.json`(루트/web/mobile) 변경 없음(`git show --stat`으로 직접 확인). 웹은 순수 CSS(`position: absolute`, `calc()`, `%` 너비)만 사용, 모바일은 `StyleSheet`/`View`/`TouchableOpacity`(기존에 쓰이던 RN 기본 컴포넌트)만 사용 — datetimepicker/드래그 라이브러리 등 신규 의존성 없음.
+
+## (5) startTime/endTime 없는 기존 이벤트 처리 — APPROVED
+
+- `assignLanes()`의 `events.filter((e) => !!e.startTime)`로 시간 미정 이벤트는 레인 계산에서 완전히 제외되어 에러 발생 가능성이 없음(옵셔널 체이닝/널 접근 없이 필터 단계에서 걸러짐).
+- `TimelineBlockView`는 별도로 `untimed = events.filter((e) => !e.startTime)`를 계산해 상단에 "시간 미정" 카드 목록으로 표시 — 조용히 누락되는 게 아니라 명시적으로 별도 섹션에 보여짐을 확인(요구사항의 "에러 없이 처리" + "표시되거나 제외되거나" 양쪽 조건 중 "표시" 쪼으로 구현됨).
+- `assignments.length === 0`(모든 이벤트가 시간 미정인 경우) 가드도 있어 "시간이 지정된 일정이 없습니다" 안내 문구가 뜨고 빈 트랙이 깨지지 않음을 확인.
+
+## (6) 웹/모바일 범위 이탈 여부 — 이탈 아님, APPROVED
+
+- `git show --stat`으로 재확인한 결과 두 커밋의 변경 파일은 각각 `calendar` 도메인/기능 디렉터리 내부(+ `.team/TASKS.md`)로 한정되어 있고 `api-spring` 등 백엔드나 다른 도메인(place/auth/notification 등)은 전혀 건드리지 않음. `CalendarEvent`/`types.ts`에 필드 3개(`startTime`/`endTime`/`placeName`) 추가도 이번 기능에 필요한 최소 확장.
+
+## 테스트/빌드 직접 재실행 결과
+
+- `npx vitest run`(web): **23개 전부 통과**(claim과 일치, `timeline.test.ts` 신규 7건 포함 — 직접 해당 파일만 재실행해 7건임을 재확인).
+- `npx tsc --noEmit`(web): 클린.
+- `npm run build`(web): 클린, `/dashboard/calendar` 라우트 포함 13개 페이지 전부 정적 생성 성공.
+- `npx jest`(mobile): **18개 전부 통과**(claim과 일치, `timeline.test.ts` 신규 8건 포함).
+- `npx tsc --noEmit`(mobile): 기존 사전 존재 오류 **정확히 2건**(`FAB.tsx` shadowColor 중복, `SignupScreen.tsx` 인자 개수) — 이번 커밋과 무관, claim과 일치.
+- 신규 의존성(`package.json`) 변경 없음 — claim(신규 라이브러리 불필요)과 일치.
+
+## 종합
+
+[D1][D2] **APPROVED**. 가장 주의해서 본 지점은 (3) 재배치 인터랙션이 실수로 들어가지 않았는지였는데, `TimelineBlockView` 전체를 읽어 드래그/제스처 관련 코드가 전혀 없고 클릭 핸들러가 기존 상태토글 재사용 하나뿐임을 확인했습니다. (5) 시간 미정 이벤트도 필터링 후 별도 섹션에 명시적으로 표시되어 에러나 조용한 누락 없이 처리됩니다. 모바일이 TASKS.md가 언급한 `CalendarGrid.tsx`가 아니라 `CalendarScreen.tsx`에 기능을 추가한 점은 파일명 언급의 사소한 부정확함일 뿐 "월간 그리드 유지 + 일정 패널에 타임라인 추가"라는 실질 요건과 부합해 지적하지 않았습니다. 테스트/빌드 전부 직접 재실행해 claim과 일치함을 확인했고 신규 라이브러리/백엔드 변경 없음. CHANGES REQUESTED 없음 — **이번 사이클(병행 A, 순차 B, 순차 C, 순차 D) 전체 리뷰 완료.**

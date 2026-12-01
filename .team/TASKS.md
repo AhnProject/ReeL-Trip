@@ -99,14 +99,14 @@ _(사용자 컨펌: 전부 포함. 순서는 지시받은 의존관계대로 —
 - [x] [D1] 웹 `CalendarScreen.tsx`에 타임라인/블록형 뷰 추가(기존 월간 그리드+리스트형 유지, 날짜 클릭 시 뷰 전환 또는 추가 — 워커 판단). C의 `startTime`/`endTime`/`placeId`로 블록 위치·길이 정적 렌더링(재배치 없음, 신규 라이브러리 불필요)
 - [x] [D2] 모바일 `CalendarGrid.tsx`에 동일한 타임라인 블록 뷰 추가
 
-_(사용자 지시로 병행 A(지도 마커 실연동)와 순차 B(운영시간 구조화) 전체, 순차 C의 C1/C2(백엔드)까지 완료 후 이번 사이클 종료. C3~C5/D는 다음 사이클에서 재개.)_
+_(사용자 지시로 1차 중단 후("현재작업까지만하고 마무리해") 재개 승인("지속개발해")을 받아 순차 C의 C3~C5와 순차 D(D1/D2)까지 전체 완료. 이번 사이클(병행 A + 순차 B + 순차 C + 순차 D) 전체 완료.)_
 
 ### 5. 검토 (Review)
-- [x] 각 개발 항목에 대해 REVIEWER가 REVIEW.md에 APPROVED / CHANGES REQUESTED 기록 — 병행 A(5건)/순차 B(4건)/순차 C1~C2(2건) 전체 **APPROVED**. C1/C2 리뷰에서 비차단 참고사항 1건(위 C3/C4 주의사항 참조)
+- [x] 각 개발 항목에 대해 REVIEWER가 REVIEW.md에 APPROVED / CHANGES REQUESTED 기록 — 병행 A(5건)/순차 B(4건)/순차 C(5건)/순차 D(2건) 전체 16건 **APPROVED**. C3/C4 작업 중 워커가 기존 이벤트 토글(완료처리) 호출부가 신규 필드(placeId/startTime/endTime)를 프리필 안 해 데이터를 유실시키던 실제 버그를 선제적으로 발견·수정, 리뷰에서 실제 버그였음과 수정의 정확성을 확인(과도한 확장 아님)
 - [x] CHANGES REQUESTED 항목은 WORKER가 재작업 후 재검토 — 해당 없음(전부 1차 APPROVED)
 
 ### 6. 완료보고
-- [x] 전체 개발 완료 후, 옵시디언 완료보고서 작성 여부를 사용자에게 확인 — 작성 승인받아 `03_WorkResults/2026-11-12-map-schedule-place-integration.md` 생성 완료(사이클 중단 상태로 기록, status: 진행중)
+- [x] 전체 개발 완료 후, 옵시디언 완료보고서 작성 여부를 사용자에게 확인 — 1차 완료보고서(`03_WorkResults/2026-11-12-map-schedule-place-integration.md`, status: 진행중) 작성 후 재개 승인받아 전체 완료 — 완료보고서 갱신 필요
 
 ---
 
